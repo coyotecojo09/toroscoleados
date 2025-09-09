@@ -1,0 +1,125 @@
+import streamlit as st
+import pandas as pd
+import random
+from datetime import datetime
+import pywhatkit as kit
+
+st.set_page_config(page_title="Sorteo Toros Coleados", layout="wide")
+
+st.title("Sorteo Toros Coleados - iPad / Web")
+
+# Ingreso del enlace de Dropbox
+url_dropbox = st.text_input("Pega el enlace directo de tu Excel en Dropbox (dl=1)")
+
+# ID del grupo de WhatsApp (opcional)
+GROUP_ID = st.text_input("ID del grupo de WhatsApp (ej: -123456789@g.us)")
+
+# Cargar Excel desde Dropbox si se ingresó enlace
+if url_dropbox:
+    try:
+        df = pd.read_excel(url_dropbox)
+
+        # Crear lista de coleadores [{estado, nombre}]
+        coleadores = []
+        for _, row in df.iterrows():
+            for i in range(1, 5):
+                coleadores.append({"estado": row["Estado"], "nombre": row[f"Coleador {i}"]})
+
+        random.shuffle(coleadores)
+
+        if "turnos" not in st.session_state:
+            st.session_state.turnos = []
+
+        # ===== Funciones =====
+        def sortear_turno():
+            if len(coleadores) < 4:
+                st.warning("Ya no quedan suficientes coleadores para un turno.")
+                return
+
+            turno = []
+            usados = set()
+            restantes = coleadores.copy()
+            for c in restantes:
+                if c["estado"] not in usados:
+                    turno.append(c)
+                    usados.add(c["estado"])
+                if len(turno) == 4:
+                    break
+            for c in turno:
+                coleadores.remove(c)
+            st.session_state.turnos.append(turno)
+
+            st.success(f"Turno {len(st.session_state.turnos)} sorteado:")
+            for idx, c in enumerate(turno):
+                st.write(f"{idx+1}. {c['nombre']} ({c['estado']})")
+
+            # Enviar a WhatsApp si se ingresó GROUP_ID
+            if GROUP_ID:
+                mensaje = f"🎉 Turno {len(st.session_state.turnos)}:\n" + "\n".join([f"{idx+1}. {c['nombre']} ({c['estado']})" for idx, c in enumerate(turno)])
+                try:
+                    kit.sendwhatmsg_to_group_instantly(GROUP_ID, mensaje)
+                    st.info("Turno enviado a WhatsApp.")
+                except:
+                    st.error("No se pudo enviar a WhatsApp. Asegúrate de tener WhatsApp Web abierto.")
+
+        def generar_todos_turnos():
+            while len(coleadores) >= 4:
+                turno = []
+                usados = set()
+                restantes = coleadores.copy()
+                for c in restantes:
+                    if c["estado"] not in usados:
+                        turno.append(c)
+                        usados.add(c["estado"])
+                    if len(turno) == 4:
+                        break
+                if len(turno) < 4:
+                    break
+                for c in turno:
+                    coleadores.remove(c)
+                st.session_state.turnos.append(turno)
+
+                # Enviar a WhatsApp si se ingresó GROUP_ID
+                if GROUP_ID:
+                    mensaje = f"🎉 Turno {len(st.session_state.turnos)}:\n" + "\n".join([f"{idx+1}. {c['nombre']} ({c['estado']})" for idx, c in enumerate(turno)])
+                    try:
+                        kit.sendwhatmsg_to_group_instantly(GROUP_ID, mensaje)
+                    except:
+                        st.error(f"No se pudo enviar el turno {len(st.session_state.turnos)}. Revisa WhatsApp Web.")
+
+            st.success(f"Se generaron automáticamente {len(st.session_state.turnos)} turnos.")
+
+        def guardar_resultados():
+            if not st.session_state.turnos:
+                st.warning("No se generaron turnos.")
+                return
+
+            filas = []
+            for i, turno in enumerate(st.session_state.turnos, start=1):
+                fila = {"Turno": i}
+                for j, c in enumerate(turno, start=1):
+                    fila[f"Coleador {j}"] = c["nombre"]
+                    fila[f"Estado {j}"] = c["estado"]
+                filas.append(fila)
+
+            df_resultados = pd.DataFrame(filas)
+            fecha_hora = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+            archivo_resultado = f"sorteo_resultados_iPad_{fecha_hora}.xlsx"
+            df_resultados.to_excel(archivo_resultado, index=False)
+
+            st.success(f"Archivo '{archivo_resultado}' generado con éxito.")
+            st.download_button("⬇ Descargar Excel", data=open(archivo_resultado, "rb"), file_name=archivo_resultado)
+
+        # ===== Botones =====
+        col1, col2, col3 = st.columns(3)
+        with col1:
+            if st.button("🎲 Sortear próximo turno"):
+                sortear_turno()
+        with col2:
+            if st.button("⚡ Generar todos los turnos automáticamente"):
+                generar_todos_turnos()
+        with col3:
+            if st.button("💾 Guardar resultados"):
+                guardar_resultados()
+    except:
+        st.error("No se pudo cargar el archivo. Verifica el enlace de Dropbox o que el archivo exista.")
